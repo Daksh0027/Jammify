@@ -1,0 +1,497 @@
+import React, { createContext, useContext, useState, useEffect } from "react";
+import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import { Track, TRACKS } from "../data/tracks";
+import { useAuth } from "@clerk/expo";
+import { createSupabaseClient } from "../utils/supabase";
+
+interface Playlist {
+  id: string;
+  name: string;
+  tracks: Track[];
+}
+
+export interface FollowedArtist {
+  id: string;
+  name: string;
+  metadata: any;
+}
+
+interface AudioContextType {
+  currentTrack: Track;
+  isPlaying: boolean;
+  currentTime: number;
+  duration: number;
+  isLoading: boolean;
+  queue: Track[];
+  likedTracks: Track[];
+  playlists: Playlist[];
+  followedArtists: FollowedArtist[];
+  shuffle: boolean;
+  repeat: "off" | "all" | "one";
+  playTrack: (track: Track, customQueue?: Track[]) => void;
+  togglePlay: () => void;
+  seek: (seconds: number) => void;
+  next: (auto?: boolean) => void;
+  previous: () => void;
+  toggleLike: (track: Track) => void;
+  isLiked: (trackId: string) => boolean;
+  createPlaylist: (name: string) => void;
+  addTrackToPlaylist: (playlistId: string, track: Track) => void;
+  removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
+  toggleFollowArtist: (artistId: string, artistName: string, artistMetadata: any) => void;
+  isFollowingArtist: (artistId: string) => boolean;
+  setShuffle: (enabled: boolean) => void;
+  setRepeat: (mode: "off" | "all" | "one") => void;
+  volume: number;
+  changeVolume: (val: number) => void;
+}
+
+const AudioContext = createContext<AudioContextType | undefined>(undefined);
+
+export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { getToken, userId } = useAuth();
+
+  // Create Supabase client instance with token caching and injection
+  const supabase = React.useMemo(() => createSupabaseClient(getToken), [getToken]);
+
+  const [currentTrack, setCurrentTrack] = useState<Track>(TRACKS[0]);
+  const [queue, setQueue] = useState<Track[]>(TRACKS);
+  const [likedTracks, setLikedTracks] = useState<Track[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([
+    {
+      id: "p-liked",
+      name: "Liked Songs",
+      tracks: []
+    }
+  ]);
+  const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>([]);
+  const [shuffle, setShuffleState] = useState<boolean>(false);
+  const [repeat, setRepeatState] = useState<"off" | "all" | "one">("off");
+  const [volume, setVolumeState] = useState<number>(0.8);
+
+  // Initialize expo-audio player with the first track using static reference to prevent reset on re-render
+  const player = useAudioPlayer({ uri: TRACKS[0].url });
+  const status = useAudioPlayerStatus(player);
+
+  // Synchronize player volume with state
+  useEffect(() => {
+    player.volume = volume;
+  }, [volume, player]);
+
+  // Handle auto-advancing when song finishes
+  useEffect(() => {
+    if (status?.didJustFinish) {
+      next(true);
+    }
+  }, [status?.didJustFinish]);
+
+  // Load user data from Supabase on sign-in
+  useEffect(() => {
+    if (!userId) return;
+
+    const loadLikedTracks = async () => {
+      try {
+        const { data, error } = await supabase
+          .from("liked_tracks")
+          .select("track_metadata")
+          .eq("user_id", userId);
+
+        if (error) throw error;
+        if (data) {
+          const tracks: Track[] = data.map((d: any) => d.track_metadata);
+          setLikedTracks(tracks);
+          setPlaylists((prev) =>
+            prev.map((pl) => (pl.id === "p-liked" ? { ...pl, tracks } : pl))
+          );
+        }
+      } catch (err) {
+        console.error("Failed to load liked tracks from Supabase:", err);
+      }
+    };
+
+    const loadPlaylists = async () => {
+      try {
+        const { data: playlistsData, error: playlistsError } = await supabase
+          .from("playlists")
+          .select("*")
+          .eq("user_id", userId);
+
+        if (playlistsError) throw playlistsError;
+
+        if (playlistsData && playlistsData.length > 0) {
+          const playlistIds = playlistsData.map((p: any) => p.id);
+          const { data: tracksData, error: tracksError } = await supabase
+            .from("playlist_tracks")
+            .select("*")
+            .in("playlist_id", playlistIds)
+            .order("position", { ascending: true });
+
+          if (tracksError) throw tracksError;
+
+          const mappedPlaylists = playlistsData.map((p: any) => {
+            const tracksForPlaylist = tracksData
+              ? tracksData
+                  .filter((t: any) => t.playlist_id === p.id)
+                  .map((t: any) => t.track_metadata as Track)
+              : [];
+            return {
+              id: p.id,
+              name: p.title,
+              tracks: tracksForPlaylist
+            };
+          });
+
+          setPlaylists((prev) => {
+            const likedPlaylist = prev.find((pl) => pl.id === "p-liked") || {
+              id: "p-liked",
+              name: "Liked Songs",
+              tracks: []
+            };
+            return [likedPlaylist, ...mappedPlaylists];
+          });
+        }
+      } catch (err) {
+        console.error("Failed to load playlists from Supabase:", err);
+      }
+    };
+
+    const loadFollowedArtists = async () => {
+      try {
+        const { data, error } = await supabase
+          .from("followed_artists")
+          .select("*")
+          .eq("user_id", userId);
+
+        if (error) throw error;
+        if (data) {
+          const artists: FollowedArtist[] = data.map((d: any) => ({
+            id: d.artist_id,
+            name: d.artist_name,
+            metadata: d.artist_metadata
+          }));
+          setFollowedArtists(artists);
+        }
+      } catch (err) {
+        console.error("Failed to load followed artists from Supabase:", err);
+      }
+    };
+
+    loadLikedTracks();
+    loadPlaylists();
+    loadFollowedArtists();
+  }, [userId, supabase]);
+
+  const playTrack = (track: Track, customQueue?: Track[]) => {
+    setCurrentTrack(track);
+    if (customQueue) {
+      setQueue(customQueue);
+    }
+    
+    // Replace current source and play
+    player.replace({ uri: track.url });
+    player.play();
+  };
+
+  const togglePlay = () => {
+    if (status?.playing) {
+      player.pause();
+    } else {
+      player.play();
+    }
+  };
+
+  const seek = (seconds: number) => {
+    player.seekTo(seconds);
+  };
+
+  const changeVolume = (val: number) => {
+    setVolumeState(val);
+  };
+
+  const next = (auto = false) => {
+    if (auto && repeat === "one") {
+      player.seekTo(0);
+      player.play();
+      return;
+    }
+
+    if (queue.length === 0) return;
+
+    let nextIndex = 0;
+    if (shuffle) {
+      nextIndex = Math.floor(Math.random() * queue.length);
+    } else {
+      const currIdx = queue.findIndex((t) => t.id === currentTrack.id);
+      if (currIdx === -1) {
+        nextIndex = 0;
+      } else if (currIdx === queue.length - 1) {
+        if (repeat === "all") {
+          nextIndex = 0;
+        } else {
+          if (auto) {
+            player.seekTo(0);
+            player.pause();
+            return;
+          } else {
+            nextIndex = 0;
+          }
+        }
+      } else {
+        nextIndex = currIdx + 1;
+      }
+    }
+
+    const nextTrack = queue[nextIndex];
+    playTrack(nextTrack);
+  };
+
+  const previous = () => {
+    if ((status?.currentTime ?? 0) > 3) {
+      player.seekTo(0);
+      return;
+    }
+
+    if (queue.length === 0) return;
+
+    let prevIndex = 0;
+    if (shuffle) {
+      prevIndex = Math.floor(Math.random() * queue.length);
+    } else {
+      const currIdx = queue.findIndex((t) => t.id === currentTrack.id);
+      if (currIdx === -1) {
+        prevIndex = 0;
+      } else if (currIdx === 0) {
+        prevIndex = repeat === "all" ? queue.length - 1 : 0;
+      } else {
+        prevIndex = currIdx - 1;
+      }
+    }
+
+    const prevTrack = queue[prevIndex];
+    playTrack(prevTrack);
+  };
+
+  const toggleLike = async (track: Track) => {
+    const isAlreadyLiked = likedTracks.some((t) => t.id === track.id);
+    let newLiked: Track[];
+
+    if (isAlreadyLiked) {
+      newLiked = likedTracks.filter((t) => t.id !== track.id);
+      setLikedTracks(newLiked);
+      setPlaylists((prev) =>
+        prev.map((pl) => (pl.id === "p-liked" ? { ...pl, tracks: newLiked } : pl))
+      );
+      try {
+        await supabase
+          .from("liked_tracks")
+          .delete()
+          .eq("user_id", userId)
+          .eq("track_id", track.id);
+      } catch (err) {
+        console.error("Failed to delete liked track in Supabase:", err);
+      }
+    } else {
+      newLiked = [...likedTracks, track];
+      setLikedTracks(newLiked);
+      setPlaylists((prev) =>
+        prev.map((pl) => (pl.id === "p-liked" ? { ...pl, tracks: newLiked } : pl))
+      );
+      try {
+        await supabase
+          .from("liked_tracks")
+          .insert({
+            user_id: userId,
+            track_id: track.id,
+            track_metadata: track
+          });
+      } catch (err) {
+        console.error("Failed to insert liked track in Supabase:", err);
+      }
+    }
+  };
+
+  const isLiked = (trackId: string) => {
+    return likedTracks.some((t) => t.id === trackId);
+  };
+
+  // Helper to generate a random UUID locally
+  const generateUUID = () => {
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+      const r = (Math.random() * 16) | 0;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  };
+
+  const createPlaylist = async (name: string) => {
+    const newId = generateUUID();
+    const newPlaylist: Playlist = {
+      id: newId,
+      name,
+      tracks: []
+    };
+    setPlaylists((prev) => [...prev, newPlaylist]);
+    try {
+      await supabase
+        .from("playlists")
+        .insert({
+          id: newId,
+          user_id: userId,
+          title: name,
+          description: ""
+        });
+    } catch (err) {
+      console.error("Failed to create playlist in Supabase:", err);
+    }
+  };
+
+  const addTrackToPlaylist = async (playlistId: string, track: Track) => {
+    const playlist = playlists.find((pl) => pl.id === playlistId);
+    if (!playlist || playlist.tracks.some((t) => t.id === track.id)) return;
+
+    const position = playlist.tracks.length;
+    setPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id === playlistId) {
+          return { ...pl, tracks: [...pl.tracks, track] };
+        }
+        return pl;
+      })
+    );
+    try {
+      await supabase
+        .from("playlist_tracks")
+        .insert({
+          playlist_id: playlistId,
+          track_id: track.id,
+          track_metadata: track,
+          position
+        });
+    } catch (err) {
+      console.error("Failed to add track to playlist in Supabase:", err);
+    }
+  };
+
+  const removeTrackFromPlaylist = async (playlistId: string, trackId: string) => {
+    if (playlistId === "p-liked") {
+      const track = likedTracks.find((t) => t.id === trackId);
+      if (track) {
+        toggleLike(track);
+      }
+      return;
+    }
+
+    setPlaylists((prev) =>
+      prev.map((pl) => {
+        if (pl.id === playlistId) {
+          return { ...pl, tracks: pl.tracks.filter((t) => t.id !== trackId) };
+        }
+        return pl;
+      })
+    );
+    try {
+      await supabase
+        .from("playlist_tracks")
+        .delete()
+        .eq("playlist_id", playlistId)
+        .eq("track_id", trackId);
+    } catch (err) {
+      console.error("Failed to remove track from playlist in Supabase:", err);
+    }
+  };
+
+  const toggleFollowArtist = async (artistId: string, artistName: string, artistMetadata: any) => {
+    const isFollowing = followedArtists.some((a) => a.id === artistId);
+    let newFollowed: FollowedArtist[];
+
+    if (isFollowing) {
+      newFollowed = followedArtists.filter((a) => a.id !== artistId);
+      setFollowedArtists(newFollowed);
+      try {
+        await supabase
+          .from("followed_artists")
+          .delete()
+          .eq("user_id", userId)
+          .eq("artist_id", artistId);
+      } catch (err) {
+        console.error("Failed to unfollow artist in Supabase:", err);
+      }
+    } else {
+      const newArtist: FollowedArtist = {
+        id: artistId,
+        name: artistName,
+        metadata: artistMetadata
+      };
+      newFollowed = [...followedArtists, newArtist];
+      setFollowedArtists(newFollowed);
+      try {
+        await supabase
+          .from("followed_artists")
+          .insert({
+            user_id: userId,
+            artist_id: artistId,
+            artist_name: artistName,
+            artist_metadata: artistMetadata
+          });
+      } catch (err) {
+        console.error("Failed to follow artist in Supabase:", err);
+      }
+    }
+  };
+
+  const isFollowingArtist = (artistId: string) => {
+    return followedArtists.some((a) => a.id === artistId);
+  };
+
+  const setShuffle = (enabled: boolean) => {
+    setShuffleState(enabled);
+  };
+
+  const setRepeat = (mode: "off" | "all" | "one") => {
+    setRepeatState(mode);
+  };
+
+  return (
+    <AudioContext.Provider
+      value={{
+        currentTrack,
+        isPlaying: status?.playing ?? false,
+        currentTime: status?.currentTime ?? 0,
+        duration: status?.duration ?? currentTrack?.duration ?? 0,
+        isLoading: status?.isBuffering ?? false,
+        queue,
+        likedTracks,
+        playlists,
+        followedArtists,
+        shuffle,
+        repeat,
+        playTrack,
+        togglePlay,
+        seek,
+        next,
+        previous,
+        toggleLike,
+        isLiked,
+        createPlaylist,
+        addTrackToPlaylist,
+        removeTrackFromPlaylist,
+        toggleFollowArtist,
+        isFollowingArtist,
+        setShuffle,
+        setRepeat,
+        volume,
+        changeVolume
+      }}
+    >
+      {children}
+    </AudioContext.Provider>
+  );
+};
+
+export const useAudio = () => {
+  const context = useContext(AudioContext);
+  if (context === undefined) {
+    throw new Error("useAudio must be used within an AudioProvider");
+  }
+  return context;
+};
