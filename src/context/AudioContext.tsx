@@ -35,7 +35,7 @@ interface AudioContextType {
   previous: () => void;
   toggleLike: (track: Track) => void;
   isLiked: (trackId: string) => boolean;
-  createPlaylist: (name: string) => void;
+  createPlaylist: (name: string) => Promise<string>;
   addTrackToPlaylist: (playlistId: string, track: Track) => void;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => void;
   toggleFollowArtist: (artistId: string, artistName: string, artistMetadata: any) => void;
@@ -48,11 +48,34 @@ interface AudioContextType {
 
 const AudioContext = createContext<AudioContextType | undefined>(undefined);
 
+// Helper to robustly parse track metadata from both mobile and desktop web structures
+export const parseTrackMetadata = (meta: any): Track => {
+  if (!meta) return { id: "", title: "", artist: "", album: "", artwork: "", url: "", duration: 0 };
+  return {
+    id: meta.id || "",
+    title: meta.title || "",
+    artist: meta.artist || "",
+    album: meta.album || "",
+    artwork: meta.artwork || meta.coverUrl || "https://images.unsplash.com/photo-1518609878373-06d740f60d8b?w=400&q=80",
+    url: meta.url || meta.audioUrl || "",
+    duration: typeof meta.duration === "number" ? meta.duration : (meta.durationSec || 0),
+    explicit: meta.explicit,
+  };
+};
+
 export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { getToken, userId } = useAuth();
 
-  // Create Supabase client instance with token caching and injection
-  const supabase = React.useMemo(() => createSupabaseClient(getToken), [getToken]);
+  // Keep a ref to the latest getToken function to avoid stale closures in a stable Supabase client
+  const getTokenRef = React.useRef(getToken);
+  useEffect(() => {
+    getTokenRef.current = getToken;
+  }, [getToken]);
+
+  // Create stable Supabase client instance that refers to the latest getToken ref
+  const supabase = React.useMemo(() => {
+    return createSupabaseClient((options) => getTokenRef.current(options));
+  }, []);
 
   const [currentTrack, setCurrentTrack] = useState<Track>(TRACKS[0]);
   const [queue, setQueue] = useState<Track[]>(TRACKS);
@@ -98,7 +121,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
         if (error) throw error;
         if (data) {
-          const tracks: Track[] = data.map((d: any) => d.track_metadata);
+          const tracks: Track[] = data.map((d: any) => parseTrackMetadata(d.track_metadata));
           setLikedTracks(tracks);
           setPlaylists((prev) =>
             prev.map((pl) => (pl.id === "p-liked" ? { ...pl, tracks } : pl))
@@ -132,7 +155,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             const tracksForPlaylist = tracksData
               ? tracksData
                   .filter((t: any) => t.playlist_id === p.id)
-                  .map((t: any) => t.track_metadata as Track)
+                  .map((t: any) => parseTrackMetadata(t.track_metadata))
               : [];
             return {
               id: p.id,
@@ -299,13 +322,18 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         await supabase
           .from("liked_tracks")
-          .insert({
+          .upsert({
             user_id: userId,
             track_id: track.id,
-            track_metadata: track
+            track_metadata: {
+              ...track,
+              coverUrl: track.artwork,
+              audioUrl: track.url,
+              durationSec: track.duration
+            }
           });
       } catch (err) {
-        console.error("Failed to insert liked track in Supabase:", err);
+        console.error("Failed to upsert liked track in Supabase:", err);
       }
     }
   };
@@ -323,7 +351,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   };
 
-  const createPlaylist = async (name: string) => {
+  const createPlaylist = async (name: string): Promise<string> => {
     const newId = generateUUID();
     const newPlaylist: Playlist = {
       id: newId,
@@ -343,6 +371,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (err) {
       console.error("Failed to create playlist in Supabase:", err);
     }
+    return newId;
   };
 
   const addTrackToPlaylist = async (playlistId: string, track: Track) => {
@@ -364,7 +393,12 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         .insert({
           playlist_id: playlistId,
           track_id: track.id,
-          track_metadata: track,
+          track_metadata: {
+            ...track,
+            coverUrl: track.artwork,
+            audioUrl: track.url,
+            durationSec: track.duration
+          },
           position
         });
     } catch (err) {

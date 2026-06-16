@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { View, Text, StyleSheet, TextInput, FlatList, Pressable, Image, ScrollView, SafeAreaView, ActivityIndicator } from "react-native";
+import { View, Text, StyleSheet, TextInput, FlatList, Pressable, Image, ScrollView, SafeAreaView, ActivityIndicator, Modal, Alert } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAudio } from "../../context/AudioContext";
 import { GENRES, Track, API_BASE_URL } from "../../data/tracks";
@@ -10,7 +10,43 @@ export default function SearchScreen() {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
-  const { playTrack } = useAudio();
+  const { playTrack, playlists, addTrackToPlaylist, createPlaylist, toggleLike, isLiked } = useAudio();
+
+  // Track Options states
+  const [selectedTrack, setSelectedTrack] = useState<Track | null>(null);
+  const [optionsVisible, setOptionsVisible] = useState(false);
+  const [playlistSelectorVisible, setPlaylistSelectorVisible] = useState(false);
+  const [createPlaylistVisible, setCreatePlaylistVisible] = useState(false);
+  const [newPlaylistName, setNewPlaylistName] = useState("");
+
+  const handleOpenOptions = (track: Track) => {
+    setSelectedTrack(track);
+    setOptionsVisible(true);
+    setPlaylistSelectorVisible(false);
+    setCreatePlaylistVisible(false);
+    setNewPlaylistName("");
+  };
+
+  const handleAddToPlaylistAction = () => {
+    setPlaylistSelectorVisible(true);
+  };
+
+  const handleSelectPlaylist = (playlistId: string) => {
+    if (selectedTrack) {
+      addTrackToPlaylist(playlistId, selectedTrack);
+      setOptionsVisible(false);
+      Alert.alert("Success", `Added "${selectedTrack.title}" to playlist!`);
+    }
+  };
+
+  const handleCreateAndAddPlaylist = async () => {
+    if (newPlaylistName.trim() && selectedTrack) {
+      const newId = await createPlaylist(newPlaylistName.trim());
+      addTrackToPlaylist(newId, selectedTrack);
+      setOptionsVisible(false);
+      Alert.alert("Success", `Created playlist and added "${selectedTrack.title}"!`);
+    }
+  };
 
   // Handle incoming query parameters from routing redirect (e.g. clicking an artist in library)
   useEffect(() => {
@@ -115,7 +151,12 @@ export default function SearchScreen() {
           {item.artist}
         </Text>
       </View>
-      <Ionicons name="play-sharp" size={20} color="#A7A7A7" style={styles.playIcon} />
+      <View style={styles.searchActions}>
+        <Pressable style={styles.moreButton} onPress={() => handleOpenOptions(item)}>
+          <Ionicons name="ellipsis-vertical" size={20} color="#A7A7A7" />
+        </Pressable>
+        <Ionicons name="play-sharp" size={20} color="#A7A7A7" style={styles.playIcon} />
+      </View>
     </Pressable>
   );
 
@@ -179,6 +220,126 @@ export default function SearchScreen() {
             }
           />
         )}
+
+        {/* Song Options Bottom Modal */}
+        <Modal
+          visible={optionsVisible}
+          animationType="slide"
+          transparent={true}
+          onRequestClose={() => setOptionsVisible(false)}
+        >
+          <Pressable style={styles.modalOverlay} onPress={() => setOptionsVisible(false)}>
+            <View style={styles.optionsSheet} onStartShouldSetResponder={() => true}>
+              {/* Header Details */}
+              {selectedTrack && (
+                <>
+                  <View style={styles.optionsHeader}>
+                    <Image source={{ uri: selectedTrack.artwork }} style={styles.optionsArtwork} />
+                    <View style={styles.optionsMeta}>
+                      <Text style={styles.optionsTitle} numberOfLines={1}>{selectedTrack.title}</Text>
+                      <Text style={styles.optionsArtist} numberOfLines={1}>{selectedTrack.artist}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.divider} />
+
+                  {!playlistSelectorVisible && !createPlaylistVisible && (
+                    <View style={styles.optionsList}>
+                      <Pressable style={styles.optionItem} onPress={handleAddToPlaylistAction}>
+                        <Ionicons name="add-circle-outline" size={24} color="#FFFFFF" style={styles.optionIcon} />
+                        <Text style={styles.optionLabel}>Add to Playlist</Text>
+                      </Pressable>
+
+                      <Pressable 
+                        style={styles.optionItem} 
+                        onPress={() => {
+                          toggleLike(selectedTrack);
+                          setOptionsVisible(false);
+                          Alert.alert("Success", isLiked(selectedTrack.id) ? "Removed from Liked Songs" : "Added to Liked Songs");
+                        }}
+                      >
+                        <Ionicons 
+                          name={isLiked(selectedTrack.id) ? "heart" : "heart-outline"} 
+                          size={24} 
+                          color={isLiked(selectedTrack.id) ? "#1DB954" : "#FFFFFF"} 
+                          style={styles.optionIcon} 
+                        />
+                        <Text style={[styles.optionLabel, isLiked(selectedTrack.id) && { color: "#1DB954" }]}>
+                          {isLiked(selectedTrack.id) ? "Liked" : "Like Song"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  )}
+
+                  {playlistSelectorVisible && !createPlaylistVisible && (
+                    <View style={styles.optionsList}>
+                      <View style={styles.selectorHeader}>
+                        <Pressable onPress={() => setPlaylistSelectorVisible(false)} style={styles.selectorBack}>
+                          <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
+                          <Text style={styles.selectorBackText}>Back</Text>
+                        </Pressable>
+                        <Text style={styles.selectorTitle}>Select Playlist</Text>
+                      </View>
+
+                      {/* Create playlist option inside selector */}
+                      <Pressable style={styles.optionItem} onPress={() => setCreatePlaylistVisible(true)}>
+                        <Ionicons name="add" size={24} color="#1DB954" style={styles.optionIcon} />
+                        <Text style={[styles.optionLabel, { color: "#1DB954", fontWeight: "bold" }]}>Create New Playlist</Text>
+                      </Pressable>
+
+                      <ScrollView style={styles.playlistsScroll} contentContainerStyle={{ paddingBottom: 20 }}>
+                        {playlists
+                          .filter((p) => p.id !== "p-liked")
+                          .map((playlist) => (
+                            <Pressable 
+                              key={playlist.id} 
+                              style={styles.playlistSelectItem}
+                              onPress={() => handleSelectPlaylist(playlist.id)}
+                            >
+                              <Ionicons name="musical-notes-outline" size={20} color="#A7A7A7" style={{ marginRight: 12 }} />
+                              <Text style={styles.playlistSelectName}>{playlist.name}</Text>
+                            </Pressable>
+                          ))}
+                        {playlists.filter((p) => p.id !== "p-liked").length === 0 && (
+                          <Text style={styles.noPlaylistsText}>No playlists created yet.</Text>
+                        )}
+                      </ScrollView>
+                    </View>
+                  )}
+
+                  {createPlaylistVisible && (
+                    <View style={styles.optionsList}>
+                      <Text style={styles.selectorTitle}>New Playlist</Text>
+                      <TextInput
+                        style={styles.playlistInput}
+                        placeholder="Enter playlist title..."
+                        placeholderTextColor="#A7A7A7"
+                        value={newPlaylistName}
+                        onChangeText={setNewPlaylistName}
+                        autoFocus={true}
+                        maxLength={30}
+                      />
+                      <View style={styles.playlistInputButtons}>
+                        <Pressable 
+                          style={[styles.modalBtn, styles.modalBtnCancel]} 
+                          onPress={() => setCreatePlaylistVisible(false)}
+                        >
+                          <Text style={styles.modalBtnCancelText}>Cancel</Text>
+                        </Pressable>
+                        <Pressable 
+                          style={[styles.modalBtn, styles.modalBtnCreate]} 
+                          onPress={handleCreateAndAddPlaylist}
+                        >
+                          <Text style={styles.modalBtnCreateText}>Create</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+                </>
+              )}
+            </View>
+          </Pressable>
+        </Modal>
       </View>
     </SafeAreaView>
   );
@@ -331,5 +492,155 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
     marginTop: 100
+  },
+  searchActions: {
+    flexDirection: "row",
+    alignItems: "center"
+  },
+  moreButton: {
+    padding: 8
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0, 0, 0, 0.7)",
+    justifyContent: "flex-end"
+  },
+  optionsSheet: {
+    backgroundColor: "#121212",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    minHeight: 320,
+    borderWidth: 1,
+    borderColor: "#282828"
+  },
+  optionsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 8
+  },
+  optionsArtwork: {
+    width: 56,
+    height: 56,
+    borderRadius: 4,
+    marginRight: 16
+  },
+  optionsMeta: {
+    flex: 1
+  },
+  optionsTitle: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "bold"
+  },
+  optionsArtist: {
+    color: "#A7A7A7",
+    fontSize: 13,
+    marginTop: 2
+  },
+  divider: {
+    height: 1,
+    backgroundColor: "#282828",
+    marginVertical: 12
+  },
+  optionsList: {
+    marginTop: 4
+  },
+  optionItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12
+  },
+  optionIcon: {
+    marginRight: 16
+  },
+  optionLabel: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "600"
+  },
+  selectorHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 12
+  },
+  selectorBack: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingRight: 12
+  },
+  selectorBackText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    marginLeft: 6
+  },
+  selectorTitle: {
+    color: "#FFFFFF",
+    fontSize: 15,
+    fontWeight: "bold",
+    flex: 1,
+    textAlign: "center",
+    marginRight: 40
+  },
+  playlistsScroll: {
+    maxHeight: 180,
+    marginTop: 8
+  },
+  playlistSelectItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12,
+    borderBottomWidth: 0.5,
+    borderBottomColor: "#1a1a1a"
+  },
+  playlistSelectName: {
+    color: "#FFFFFF",
+    fontSize: 14
+  },
+  noPlaylistsText: {
+    color: "#A7A7A7",
+    textAlign: "center",
+    marginTop: 20,
+    fontSize: 13
+  },
+  playlistInput: {
+    backgroundColor: "#1a1a1a",
+    color: "#FFFFFF",
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 15,
+    marginVertical: 12,
+    borderWidth: 1,
+    borderColor: "#282828"
+  },
+  playlistInputButtons: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 8
+  },
+  modalBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: "center",
+    alignItems: "center",
+    marginHorizontal: 6
+  },
+  modalBtnCancel: {
+    backgroundColor: "#282828"
+  },
+  modalBtnCancelText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "bold"
+  },
+  modalBtnCreate: {
+    backgroundColor: "#1DB954"
+  },
+  modalBtnCreateText: {
+    color: "#000000",
+    fontSize: 14,
+    fontWeight: "bold"
   }
 });

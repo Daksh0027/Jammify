@@ -84,6 +84,36 @@ export default function LibraryScreen() {
     );
   };
 
+  const renderPlaylistArtwork = (tracks: Track[], size: "small" | "large") => {
+    const songCount = tracks.length;
+    const isLarge = size === "large";
+    const containerStyle = isLarge ? styles.detailHeroArtwork : styles.playlistArtwork;
+    const iconSize = isLarge ? 64 : 28;
+
+    if (songCount >= 4) {
+      return (
+        <View style={[containerStyle, styles.collageContainer]}>
+          <View style={styles.collageRow}>
+            <Image source={{ uri: tracks[0].artwork }} style={styles.collageImage} />
+            <Image source={{ uri: tracks[1].artwork }} style={styles.collageImage} />
+          </View>
+          <View style={styles.collageRow}>
+            <Image source={{ uri: tracks[2].artwork }} style={styles.collageImage} />
+            <Image source={{ uri: tracks[3].artwork }} style={styles.collageImage} />
+          </View>
+        </View>
+      );
+    } else if (songCount > 0) {
+      return <Image source={{ uri: tracks[0].artwork }} style={containerStyle} />;
+    } else {
+      return (
+        <View style={isLarge ? styles.detailHeroArtworkBg : styles.playlistArtworkBg}>
+          <Ionicons name="musical-notes-sharp" size={iconSize} color="#A7A7A7" />
+        </View>
+      );
+    }
+  };
+
   const renderPlaylistItem = ({ item }: { item: typeof playlists[0] }) => {
     const isLikedPlaylist = item.id === "p-liked";
     const songCount = item.tracks.length;
@@ -95,13 +125,7 @@ export default function LibraryScreen() {
             <Ionicons name="heart" size={28} color="#FFFFFF" />
           </LinearGradient>
         ) : (
-          <View style={styles.playlistArtworkBg}>
-            {songCount > 0 ? (
-              <Image source={{ uri: item.tracks[0].artwork }} style={styles.playlistArtwork} />
-            ) : (
-              <Ionicons name="musical-notes-sharp" size={28} color="#A7A7A7" />
-            )}
-          </View>
+          renderPlaylistArtwork(item.tracks, "small")
         )}
         <View style={styles.playlistTextContainer}>
           <Text style={styles.playlistName}>{item.name}</Text>
@@ -293,6 +317,8 @@ export default function LibraryScreen() {
                   <LinearGradient colors={["#450eec", "#7c59ec"]} style={styles.detailHeroArtworkBg}>
                     <Ionicons name="heart" size={64} color="#FFFFFF" />
                   </LinearGradient>
+                ) : activeDetailData.type === "playlist" ? (
+                  renderPlaylistArtwork(activeDetailData.tracks, "large")
                 ) : (
                   <Image
                     source={{
@@ -716,5 +742,16 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontWeight: "bold",
     lineHeight: 11
+  },
+  collageContainer: {
+    overflow: "hidden"
+  },
+  collageRow: {
+    flexDirection: "row",
+    flex: 1
+  },
+  collageImage: {
+    flex: 1,
+    height: "100%"
   }
 });
