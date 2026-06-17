@@ -1,5 +1,11 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
-import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
+import TrackPlayer, {
+  Capability,
+  State,
+  Event,
+  usePlaybackState,
+  useProgress,
+} from "react-native-track-player";
 import { Track, TRACKS } from "../data/tracks";
 import { useAuth } from "@clerk/expo";
 import { createSupabaseClient } from "../utils/supabase";
@@ -92,21 +98,63 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [repeat, setRepeatState] = useState<"off" | "all" | "one">("off");
   const [volume, setVolumeState] = useState<number>(0.8);
 
-  // Initialize expo-audio player with the first track using static reference to prevent reset on re-render
-  const player = useAudioPlayer({ uri: TRACKS[0].url });
-  const status = useAudioPlayerStatus(player);
+  const [isPlayerReady, setIsPlayerReady] = useState(false);
+
+  // Initialize TrackPlayer and register options
+  useEffect(() => {
+    let isMounted = true;
+    const initPlayer = async () => {
+      try {
+        await TrackPlayer.setupPlayer({});
+        await TrackPlayer.updateOptions({
+          capabilities: [
+            Capability.Play,
+            Capability.Pause,
+            Capability.SkipToNext,
+            Capability.SkipToPrevious,
+            Capability.SeekTo,
+          ],
+          compactCapabilities: [
+            Capability.Play,
+            Capability.Pause,
+            Capability.SkipToNext,
+            Capability.SkipToPrevious,
+          ],
+        });
+        if (isMounted) {
+          setIsPlayerReady(true);
+        }
+      } catch (err) {
+        console.log("TrackPlayer setup error or already active:", err);
+        if (isMounted) {
+          setIsPlayerReady(true);
+        }
+      }
+    };
+    initPlayer();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const playbackState = usePlaybackState();
+  const progress = useProgress();
+
+  const isPlaying = playbackState.state === State.Playing || (playbackState as any) === State.Playing;
+  const isLoading =
+    playbackState.state === State.Buffering ||
+    playbackState.state === State.Loading ||
+    (playbackState as any) === State.Buffering ||
+    (playbackState as any) === State.Loading;
+  const currentTime = progress.position;
+  const duration = progress.duration || currentTrack?.duration || 0;
 
   // Synchronize player volume with state
   useEffect(() => {
-    player.volume = volume;
-  }, [volume, player]);
-
-  // Handle auto-advancing when song finishes
-  useEffect(() => {
-    if (status?.didJustFinish) {
-      next(true);
+    if (isPlayerReady) {
+      TrackPlayer.setVolume(volume).catch((err) => console.log("Volume set error:", err));
     }
-  }, [status?.didJustFinish]);
+  }, [volume, isPlayerReady]);
 
   // Load user data from Supabase on sign-in
   useEffect(() => {
@@ -204,27 +252,51 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     loadFollowedArtists();
   }, [userId, supabase]);
 
-  const playTrack = (track: Track, customQueue?: Track[]) => {
+  const playTrack = async (track: Track, customQueue?: Track[]) => {
     setCurrentTrack(track);
     if (customQueue) {
       setQueue(customQueue);
     }
     
-    // Replace current source and play
-    player.replace({ uri: track.url });
-    player.play();
-  };
+    if (!isPlayerReady) return;
 
-  const togglePlay = () => {
-    if (status?.playing) {
-      player.pause();
-    } else {
-      player.play();
+    try {
+      await TrackPlayer.reset();
+      await TrackPlayer.add({
+        id: track.id,
+        url: track.url,
+        title: track.title,
+        artist: track.artist,
+        album: track.album || "",
+        artwork: track.artwork,
+        duration: track.duration,
+      });
+      await TrackPlayer.play();
+    } catch (err) {
+      console.error("TrackPlayer play error:", err);
     }
   };
 
-  const seek = (seconds: number) => {
-    player.seekTo(seconds);
+  const togglePlay = async () => {
+    if (!isPlayerReady) return;
+    try {
+      if (isPlaying) {
+        await TrackPlayer.pause();
+      } else {
+        await TrackPlayer.play();
+      }
+    } catch (err) {
+      console.error("TrackPlayer togglePlay error:", err);
+    }
+  };
+
+  const seek = async (seconds: number) => {
+    if (!isPlayerReady) return;
+    try {
+      await TrackPlayer.seekTo(seconds);
+    } catch (err) {
+      console.error("TrackPlayer seek error:", err);
+    }
   };
 
   const changeVolume = (val: number) => {
@@ -233,8 +305,8 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const next = (auto = false) => {
     if (auto && repeat === "one") {
-      player.seekTo(0);
-      player.play();
+      seek(0);
+      TrackPlayer.play().catch((err) => console.log(err));
       return;
     }
 
@@ -252,8 +324,8 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           nextIndex = 0;
         } else {
           if (auto) {
-            player.seekTo(0);
-            player.pause();
+            seek(0);
+            TrackPlayer.pause().catch((err) => console.log(err));
             return;
           } else {
             nextIndex = 0;
@@ -269,8 +341,8 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   };
 
   const previous = () => {
-    if ((status?.currentTime ?? 0) > 3) {
-      player.seekTo(0);
+    if (currentTime > 3) {
+      seek(0);
       return;
     }
 
@@ -293,6 +365,46 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     const prevTrack = queue[prevIndex];
     playTrack(prevTrack);
   };
+
+  const nextRef = React.useRef(next);
+  const previousRef = React.useRef(previous);
+  useEffect(() => {
+    nextRef.current = next;
+    previousRef.current = previous;
+  });
+
+  // Setup remote event listeners
+  useEffect(() => {
+    if (!isPlayerReady) return;
+
+    const remotePlaySub = TrackPlayer.addEventListener(Event.RemotePlay, () => {
+      TrackPlayer.play().catch((err) => console.log(err));
+    });
+    const remotePauseSub = TrackPlayer.addEventListener(Event.RemotePause, () => {
+      TrackPlayer.pause().catch((err) => console.log(err));
+    });
+    const remoteNextSub = TrackPlayer.addEventListener(Event.RemoteNext, () => {
+      nextRef.current();
+    });
+    const remotePrevSub = TrackPlayer.addEventListener(Event.RemotePrevious, () => {
+      previousRef.current();
+    });
+    const remoteSeekSub = TrackPlayer.addEventListener(Event.RemoteSeek, (event) => {
+      TrackPlayer.seekTo(event.position).catch((err) => console.log(err));
+    });
+    const queueEndedSub = TrackPlayer.addEventListener(Event.PlaybackQueueEnded, () => {
+      nextRef.current(true);
+    });
+
+    return () => {
+      remotePlaySub.remove();
+      remotePauseSub.remove();
+      remoteNextSub.remove();
+      remotePrevSub.remove();
+      remoteSeekSub.remove();
+      queueEndedSub.remove();
+    };
+  }, [isPlayerReady]);
 
   const toggleLike = async (track: Track) => {
     const isAlreadyLiked = likedTracks.some((t) => t.id === track.id);
@@ -489,10 +601,10 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <AudioContext.Provider
       value={{
         currentTrack,
-        isPlaying: status?.playing ?? false,
-        currentTime: status?.currentTime ?? 0,
-        duration: status?.duration ?? currentTrack?.duration ?? 0,
-        isLoading: status?.isBuffering ?? false,
+        isPlaying,
+        currentTime,
+        duration,
+        isLoading,
         queue,
         likedTracks,
         playlists,

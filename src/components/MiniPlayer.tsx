@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAudio } from "../context/AudioContext";
 import NowPlayingModal from "./NowPlayingModal";
 
-export default function MiniPlayer() {
+export default function MiniPlayer({ bottomOffset = 64 }: { bottomOffset?: number }) {
   const { currentTrack, isPlaying, currentTime, duration, togglePlay, next } = useAudio();
   const [modalVisible, setModalVisible] = useState(false);
   const insets = useSafeAreaInsets();
@@ -17,7 +17,7 @@ export default function MiniPlayer() {
   return (
     <>
       <Pressable
-        style={[styles.container, { bottom: 64 + insets.bottom }]}
+        style={[styles.container, { bottom: bottomOffset + insets.bottom }]}
         onPress={() => setModalVisible(true)}
       >
         <View style={styles.row}>

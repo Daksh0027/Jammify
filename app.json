@@ -8,7 +8,12 @@
     "scheme": "jammify",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "UIBackgroundModes": [
+          "audio"
+        ]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -43,7 +48,6 @@
         }
       ],
       "expo-image",
-      "expo-audio",
       "@clerk/expo",
       "expo-secure-store",
       "expo-web-browser"
@@ -51,6 +55,13 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "a83b5a02-4d07-4570-a262-703e4ce81e16"
+      }
+    },
+    "owner": "daksh2200"
   }
 }

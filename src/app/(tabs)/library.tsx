@@ -6,6 +6,7 @@ import { useAudio } from "../../context/AudioContext";
 import { Track } from "../../data/tracks";
 import { useAuth, useUser } from "@clerk/expo";
 import { router } from "expo-router";
+import MiniPlayer from "../../components/MiniPlayer";
 
 export default function LibraryScreen() {
   const { playlists, playTrack, createPlaylist, followedArtists, likedTracks, removeTrackFromPlaylist } = useAudio();
@@ -395,6 +396,7 @@ export default function LibraryScreen() {
                   </View>
                 }
               />
+              <MiniPlayer bottomOffset={0} />
             </SafeAreaView>
           )}
         </Modal>

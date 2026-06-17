@@ -7,8 +7,10 @@ import { ClerkProvider, ClerkLoaded, useAuth } from "@clerk/expo";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
 import AuthScreen from "../components/AuthScreen";
+import TrackPlayer from "react-native-track-player";
 
 WebBrowser.maybeCompleteAuthSession();
+TrackPlayer.registerPlaybackService(() => require("../../service"));
 
 const CLERK_PUBLISHABLE_KEY = "pk_test_d2lzZS1hbGllbi05MC5jbGVyay5hY2NvdW50cy5kZXYk";
 
